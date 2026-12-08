@@ -29,6 +29,7 @@ const MAX_TERMS = 12
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'lib', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'coverage'])
 /** Never listed, matched or quoted to a model. */
 const SECRET = /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.netrc|\.pypirc|id_[a-z0-9]+|[^/]*(?:credential|secret)[^/]*|[^/]*\.(?:pem|key|p12|pfx|keystore|jks))$/iu
+export const isSecret = (path: string): boolean => SECRET.test(path)
 /** Generated or bulky: a match in one says little about what the user means. */
 const NOISE = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|poetry\.lock|uv\.lock|go\.sum|CHANGELOG[^/]*)$|\.(?:min\.js|map|svg|png|jpe?g|gif|ico|pdf|woff2?|snap|lock|csv|jsonl)$/iu
 

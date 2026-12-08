@@ -5,8 +5,8 @@
  *
  * Improve replaces the draft in place. With Auto on, Send first improves the
  * draft, shows it, then sends it; pressing Send again sends it as typed. File
- * chips and quotes stay chips and quotes, attachments are never touched, and
- * any failure leaves the draft (and, with Auto, the sending) as it was.
+ * chips and quotes stay chips and quotes, attachments are read but never
+ * touched, and any failure leaves the draft (and, with Auto, the sending) as it was.
  *
  * Hand-written for dsh's module loader (no build step): `pnpm run build`
  * copies it to lib/client.js.
@@ -36,9 +36,10 @@ window.__ModuleLoader__.load({
         workingAuto: 'Improving, then sending…',
         sendNow: 'Send as typed',
         improved: 'Improved',
-        improvedFiles: 'Improved · added {0}',
+        added: 'added {0}',
+        looked: 'looked at {0}',
+        unseen: 'could not look at every image',
         sent: 'Sent an improved version',
-        sentFiles: 'Sent an improved version · added {0}',
         kept: 'Already clear, nothing to change',
         rejected: 'Kept your text: the rewrite did not pass the checks. {0}',
         failed: 'Kept your text. {0}',
@@ -61,9 +62,10 @@ window.__ModuleLoader__.load({
         workingAuto: '正在改进，随后发送…',
         sendNow: '按原文发送',
         improved: '已改进',
-        improvedFiles: '已改进 · 补充了 {0}',
+        added: '补充了 {0}',
+        looked: '参考了 {0}',
+        unseen: '有图片未能查看',
         sent: '已发送改进后的版本',
-        sentFiles: '已发送改进后的版本 · 补充了 {0}',
         kept: '已经很清楚，无需改动',
         rejected: '保留原文：改写未通过检查。{0}',
         failed: '保留原文。{0}',
@@ -110,6 +112,40 @@ window.__ModuleLoader__.load({
       return value ?? { ok: false, message: `HTTP ${response.status}` }
     }
 
+    const MAX_ATTACHMENTS = 10
+    const MAX_IMAGES = 4
+    const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+    const MAX_TEXT_BYTES = 200_000
+
+    const base64 = (blob) => new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => { resolve(String(reader.result).replace(/^[^,]*,/u, '')) }
+      reader.onerror = () => { reject(reader.error) }
+      reader.readAsDataURL(blob)
+    })
+
+    /** The start of a text file, or undefined when it is not UTF-8 text. */
+    async function textOf(file) {
+      const bytes = new Uint8Array(await file.slice(0, MAX_TEXT_BYTES).arrayBuffer())
+      if (bytes.includes(0)) return undefined
+      // `stream` forgives a character cut in half at the end of the slice.
+      try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true }) } catch { return undefined }
+    }
+
+    /** Attached images and files for the rewrite to look at. One that cannot be read goes by name only. */
+    function readAttachments(attachments) {
+      let images = 0
+      return Promise.all(attachments.slice(0, MAX_ATTACHMENTS).map(async ({ kind, file }) => {
+        const name = String(file.name || kind)
+        if (kind === 'image') {
+          images += 1
+          const data = images <= MAX_IMAGES && file.size <= MAX_IMAGE_BYTES ? await base64(file).catch(() => undefined) : undefined
+          return { kind, name, mediaType: file.type, data }
+        }
+        return { kind: 'file', name, bytes: file.size, text: await textOf(file).catch(() => undefined) }
+      }))
+    }
+
     /** A leading `/command ` stays as typed; only what follows is improved. */
     function commandPrefix(snapshot) {
       const token = snapshot.command?.token.trimEnd() ?? /^\/[\w:-]+(?=\s)/u.exec(snapshot.text)?.[0]
@@ -139,12 +175,13 @@ window.__ModuleLoader__.load({
     }
 
     /** One composer: its running request, its last result, and its Send. */
-    function createController(shell, sessionId, t) {
+    function createController(shell, sessionId, t, attachmentsOf = () => []) {
       const state = store({ kind: 'idle' })
       let running
       let seq = 0
 
       const snapshot = () => shell.draftSnapshot
+      const attachmentIds = () => shell.state.getSnapshot().attachmentIds ?? []
       const editable = () => shell.state.getSnapshot().phase === 'plain' || shell.state.getSnapshot().phase === 'claimed'
 
       function write(draft) {
@@ -165,15 +202,18 @@ window.__ModuleLoader__.load({
         seq += 1
         state.set({ kind: 'working', isAuto })
         const keep = [...original.references, ...(original.quotes ?? [])].map((span) => original.text.slice(span.offset, span.offset + span.length))
+        const ids = attachmentIds()
         let result
         try {
-          result = await request({ sessionId, draft: text, keep, auto: isAuto }, abort.signal)
+          const attachments = ids.length === 0 ? [] : await readAttachments(attachmentsOf(ids))
+          if (running !== own) return false
+          result = await request({ sessionId, draft: text, keep, attachments, auto: isAuto }, abort.signal)
         } catch (error) {
           result = { ok: false, message: error instanceof Error ? error.message : String(error) }
         }
         if (running !== own) return false
         running = undefined
-        if (snapshot().text !== original.text || !editable()) {
+        if (snapshot().text !== original.text || attachmentIds().join() !== ids.join() || !editable()) {
           state.set({ kind: 'note', text: t(isAuto ? 'changedAuto' : 'changed') })
           return false
         }
@@ -186,7 +226,7 @@ window.__ModuleLoader__.load({
           const draft = rebuild(original, prefix, result.text)
           if (draft !== undefined) {
             write(draft)
-            state.set({ kind: 'improved', sent: isAuto, original, improved: snapshot().text, files: result.files ?? [], model: result.model, ms: result.ms })
+            state.set({ kind: 'improved', sent: isAuto, original, improved: snapshot().text, files: result.files ?? [], looked: result.looked ?? [], unseen: result.unseen ?? 0, model: result.model, ms: result.ms })
             return true
           }
         }
@@ -309,7 +349,7 @@ window.__ModuleLoader__.load({
         const existing = controllers.get(sessionId)
         if (existing?.shell === shell) return existing.controller
         existing?.controller.dispose()
-        const controller = createController(shell, sessionId, t)
+        const controller = createController(shell, sessionId, t, (ids) => ctx.conversation.resolveDraftAttachments?.(ids) ?? [])
         controllers.set(sessionId, { shell, controller })
         return controller
       }
@@ -348,11 +388,15 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'dshPIRow', role: 'status' }, h('div', { className: 'dshPILine' },
             h('span', { className: `dshPIText${state.error === true ? ' dshPIError' : ''}`, title: state.text }, state.text), close))
         }
-        const files = state.files.join(', ')
-        const key = state.sent ? 'sent' : 'improved'
+        const said = [
+          t(state.sent ? 'sent' : 'improved'),
+          ...(state.looked.length === 0 ? [] : [fill(t('looked'), state.looked.join(', '))]),
+          ...(state.files.length === 0 ? [] : [fill(t('added'), state.files.join(', '))]),
+          ...(state.unseen === 0 ? [] : [t('unseen')]),
+        ].join(' · ')
         return h('div', { className: 'dshPIRow', role: 'status' },
           h('div', { className: 'dshPILine' },
-            h('span', { className: 'dshPIText', title: `${state.model} · ${(state.ms / 1000).toFixed(1)} s` }, files === '' ? t(key) : fill(t(`${key}Files`), files)),
+            h('span', { className: 'dshPIText', title: `${state.model} · ${(state.ms / 1000).toFixed(1)} s` }, said),
             state.sent ? null : link(t('undo'), controller.undo),
             link(t(open ? 'hideOriginal' : 'showOriginal'), () => { setOpen(!open) }),
             close),

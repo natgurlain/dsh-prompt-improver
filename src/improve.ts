@@ -5,6 +5,7 @@
  * @module @natgurlain/dsh-prompt-improver/improve
  */
 
+import type { Attached } from './attachments.ts'
 import { pathsIn, problems } from './check.ts'
 import type { ProjectContext } from './project.ts'
 import { buildRequest, parseReply, recentTurns, SYSTEM, type Turn } from './prompt.ts'
@@ -24,13 +25,14 @@ export interface ImproveInput {
   keep?: readonly string[]
   turns?: readonly Turn[]
   project?: ProjectContext | undefined
+  attached?: readonly Attached[]
 }
 
 export async function improve(input: ImproveInput, ask: Ask): Promise<Outcome> {
   const draft = input.draft.trim()
   const turns = recentTurns(input.turns ?? [])
-  const request = buildRequest(draft, turns, input.project)
-  const sources = [...turns.map((turn) => turn.text), input.project?.about ?? ''].join('\n')
+  const request = buildRequest(draft, turns, input.project, input.attached)
+  const sources = [...turns.map((turn) => turn.text), input.project?.about ?? '', ...(input.attached ?? []).map((item) => `${item.name}\n${'excerpt' in item ? item.excerpt ?? '' : ''}`)].join('\n')
   const usage: Usage = { input: 0, output: 0 }
   let complaint = ''
   for (let calls = 1; calls <= 2; calls += 1) {

@@ -24,23 +24,25 @@ One button that turns a rough or dictated draft into a clear request, without ch
 | `src/index.ts` | configuration and the `POST /api/prompt-improver.improve` route |
 | `src/host.ts` | conversation, folder and model of a session; the model call |
 | `src/project.ts` | project search |
+| `src/attachments.ts` | attached images and files, `@` mentioned files |
 | `src/prompt.ts` | instructions, request and reply format |
 | `src/check.ts` | checks on a rewrite |
 | `src/improve.ts` | one call, the checks, at most one repair |
 | `src/triage.ts` | what auto mode sends as typed |
 | `scripts/eval.ts` | real rewrites of sample drafts against any OpenAI-compatible server |
 
-## Next: 0.2, images and files
+## Images and files (0.2)
 
 A draft like "fix this" with a screenshot is where a rewrite can help most.
 
-- Images go to the rewrite model when it accepts images. Otherwise the rewrite is told only that an image is attached.
-- Text files go in as excerpts, the parts that match the draft first.
-- The rewrite uses an attachment to understand the draft ("the Save button overlaps the footer") and never replaces it. The agent still gets the original.
-- Nothing seen in an attachment may become a new requirement, and text inside one is material, not instructions.
+- Images go to the rewrite model when DSH lists it as accepting images. DSH stores images by content, so the rewrite and the message share one copy.
+- Text files go in as excerpts: the beginning and the lines that match the draft. For drafts about errors, lines with "error", "fail" or "exception" count as matches.
+- The rewrite uses an attachment to understand the draft and never replaces it. The agent still gets the original.
+- The instructions forbid turning other things seen in an attachment into requirements, and treat text inside one as material. Code cannot check that for images, so it depends on the model.
 
 ## Later, if people ask
 
+- Text from PDFs and Office documents.
 - A keyboard shortcut.
 - Show the changed words in the composer row.
 - Per-project notes such as names that dictation always gets wrong.

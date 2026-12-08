@@ -11,7 +11,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { asker, sessionFacts, type LlmLike, type Route, type Services } from './host.ts'
+import { look, mentionedFiles, uploadsIn, type AttachmentStore } from './attachments.ts'
+import { asker, seesImages, sessionFacts, type LlmLike, type Route, type Services } from './host.ts'
 import { improve } from './improve.ts'
 import { projectContext } from './project.ts'
 import { skipReason } from './triage.ts'
@@ -30,15 +31,17 @@ export interface Config {
   model?: string
   projectContext?: boolean
   conversationContext?: boolean
+  attachmentContext?: boolean
   timeoutSeconds?: number
 }
-export type ResolvedConfig = Config & Required<Pick<Config, 'projectContext' | 'conversationContext' | 'timeoutSeconds'>>
+export type ResolvedConfig = Config & Required<Pick<Config, 'projectContext' | 'conversationContext' | 'attachmentContext' | 'timeoutSeconds'>>
 
 export const Config: z<Config, ResolvedConfig> = z.object({
   provider: z.string().description('Provider for rewrites; set it together with model. Defaults to the conversation\'s own model.'),
   model: z.string().description('Model for rewrites; set it together with provider.'),
   projectContext: z.boolean().default(true).description('Let a rewrite see the project\'s file names, matching lines and README start.'),
   conversationContext: z.boolean().default(true).description('Let a rewrite see the last messages of the conversation.'),
+  attachmentContext: z.boolean().default(true).description('Let a rewrite look at attached images and files and at files mentioned with @.'),
   timeoutSeconds: z.number().min(3).max(300).default(45).description('Give up on a rewrite after this long and keep the draft.'),
 }) as unknown as z<Config, ResolvedConfig>
 
@@ -59,7 +62,7 @@ function json(body: unknown, status = 200): Response {
  */
 export async function handleImprove(request: Request, services: Services, config: ResolvedConfig): Promise<Response> {
   if (!/^application\/json\b/iu.test(request.headers.get('content-type') ?? '')) return json({ ok: false, message: 'Expected JSON.' }, 415)
-  const body = await request.json().catch(() => undefined) as { sessionId?: unknown; draft?: unknown; keep?: unknown; auto?: unknown } | undefined
+  const body = await request.json().catch(() => undefined) as { sessionId?: unknown; draft?: unknown; keep?: unknown; attachments?: unknown; auto?: unknown } | undefined
   if (typeof body?.sessionId !== 'string' || typeof body.draft !== 'string' || body.draft.trim() === '') return json({ ok: false, message: 'Expected sessionId and draft.' }, 400)
   if (body.draft.length > MAX_DRAFT) return json({ ok: false, message: `The draft is longer than ${MAX_DRAFT} characters.` }, 400)
   const keep = Array.isArray(body.keep) ? body.keep.filter((item): item is string => typeof item === 'string') : []
@@ -74,8 +77,15 @@ export async function handleImprove(request: Request, services: Services, config
     const route: Route | undefined = config.provider && config.model ? { provider: config.provider, model: config.model } : facts.route
     if (route === undefined) return json({ ok: false, message: 'No model is selected for this conversation.' }, 409)
     const project = config.projectContext && facts.cwd !== undefined ? await projectContext(facts.cwd, body.draft, signal).catch(() => undefined) : undefined
-    const outcome = await improve({ draft: body.draft, keep, project, turns: config.conversationContext ? facts.turns : [] }, asker(services.get('llm') as LlmLike, route, signal))
-    return json({ ok: true, ...outcome, model: route.model, ms: Date.now() - started })
+    const llm = services.get('llm') as LlmLike
+    const uploads = config.attachmentContext ? uploadsIn(body.attachments) : []
+    const mentioned = config.attachmentContext && project !== undefined && facts.cwd !== undefined ? await mentionedFiles(facts.cwd, keep, project) : []
+    const sees = uploads.some((upload) => upload.kind === 'image') && await seesImages(llm, route, signal)
+    const { attached, images } = await look(uploads, mentioned, body.draft, services.get('attachments') as AttachmentStore | undefined, sees)
+    const outcome = await improve({ draft: body.draft, keep, project, attached, turns: config.conversationContext ? facts.turns : [] }, asker(llm, route, signal, images))
+    const looked = attached.filter((item) => item.kind === 'image' ? item.visible : item.kind === 'file' && item.excerpt !== undefined).map((item) => item.name)
+    const unseen = attached.filter((item) => item.kind === 'image' && !item.visible).length
+    return json({ ok: true, ...outcome, looked, unseen, model: route.model, ms: Date.now() - started })
   } catch (error) {
     if (signal.aborted && !request.signal.aborted) return json({ ok: false, message: `No rewrite after ${config.timeoutSeconds} seconds.` }, 504)
     return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 502)

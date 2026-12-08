@@ -25,6 +25,7 @@ Type or dictate a rough message, press the button, and get the message you would
 ## Why
 
 - **It knows your project.** The draft's words are looked up in your files first, so "the search thing" can become `src/components/SearchBar.tsx`.
+- **It looks at what you attached.** "This button is covering the text" plus a screenshot becomes "the 'Save changes' button is covering the helper text under the Email field". Works for images, text files and `@files`.
 - **It repairs dictation.** "Deep sea harness plug in" becomes "DeepSeek Harness plugin" when the project or conversation uses that name.
 - **It stays your message.** Same language, same voice, no "You are an expert", no requirements you did not ask for. A message that is already clear is left alone.
 - **It is checked.** Code, not the model, verifies that links, numbers, code and `@references` survived and that every file it names exists. A rewrite that fails twice is thrown away and you keep your text.
@@ -32,13 +33,17 @@ Type or dictate a rough message, press the button, and get the message you would
 
 ## Quick start
 
+In the DeepSeek Harness app, open **Plugins → Add plugin**, paste this address and install:
+
+```text
+https://github.com/natgurlain/dsh-prompt-improver/releases/download/v0.2.0/dsh-prompt-improver-plugin-v0.2.0.tgz
+```
+
 For `dsh web`:
 
 ```sh
-dsh plugin --profile web add "@natgurlain/dsh-prompt-improver@https://github.com/natgurlain/dsh-prompt-improver/releases/download/v0.1.0/dsh-prompt-improver-plugin-v0.1.0.tgz"
+dsh plugin --profile web add "@natgurlain/dsh-prompt-improver@https://github.com/natgurlain/dsh-prompt-improver/releases/download/v0.2.0/dsh-prompt-improver-plugin-v0.2.0.tgz"
 ```
-
-For the desktop app, run the same command with the CLI bundled in the app (`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` on macOS) and `--profile desktop`.
 
 Restart DSH. The spark button and the **Auto-improve** switch are in the composer, next to the model picker. There is nothing to set up: rewrites use the conversation's own model.
 
@@ -58,10 +63,10 @@ dsh plugin --profile web add -w "@natgurlain/dsh-prompt-improver@link:$PWD"
 ## How it works
 
 1. Press the spark button. Press it again to cancel.
-2. The plugin finds the files and lines that match your draft and takes the last messages of the conversation.
+2. The plugin finds the files and lines that match your draft, takes the last messages of the conversation and looks at the attachments.
 3. One model call, without tools and at the model's lowest reasoning effort, returns a rewrite or says the draft is fine.
 4. The rewrite is checked. If something was lost or invented, the model gets one chance to fix it.
-5. The text in the composer is replaced, and a row above it says what was added, with **Undo** and **What you typed**.
+5. The text in the composer is replaced, and a row above it says what was added and looked at, with **Undo** and **What you typed**.
 
 If you keep typing while it runs, your text wins and the rewrite is dropped.
 
@@ -72,6 +77,20 @@ If you keep typing while it runs, your text wins and the rewrite is dropped.
 | In src/check.ts, rename `lengthLimit` to `maxLength` and update its callers. No behavior change. | *(left as it is)* |
 
 <sub>Real output of `qwen4-35b-a3b` in this repository.</sub>
+
+## Images and files
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/natgurlain/dsh-prompt-improver/main/docs/image.png" width="760" alt="The composer with a screenshot attached. The draft said 'this button is covering the text can you fix it'; the rewrite names the Save changes button and the helper text under the Email field">
+  <br><sub>Typed: "this button is covering the text can you fix it"</sub>
+</p>
+
+- **Images** (PNG, JPEG, WebP, GIF; the first four, up to 20 MB each) are shown to the rewrite model when DSH lists it as accepting images. For other models the rewrite only knows an image is there, and the row says so.
+- **Text files**: a short one is read whole, up to 3,000 characters. From a longer one it takes the beginning and the lines that match your draft, within the first 200 KB.
+- **`@files`** of the project are read the same way.
+- PDFs, Office documents and other binary files go by name only.
+
+Your attachments stay on the message. The agent gets the originals; the rewrite only looks.
 
 ## Auto-improve
 
@@ -89,11 +108,12 @@ A rewrite is one extra model call (two at most), sent to the conversation's prov
 - your draft,
 - up to 6,000 characters of recent messages,
 - the project's name, paths, `package.json` name, description and script names, and the first 700 characters of its README,
-- up to three matching lines from each of the eight best matching files.
+- up to three matching lines from each of the eight best matching files,
+- attached images, and up to 8,000 characters in total from attached and `@` mentioned text files.
 
-In a Git repository, ignored files are left out. Files that look like secrets (`.env`, `.npmrc`, keys, names with "credential" or "secret") are never listed or quoted; a secret inside an ordinary source file is not recognized. Set `projectContext` or `conversationContext` to `false` to leave either part out.
+In a Git repository, ignored files are left out. Files that look like secrets (`.env`, `.npmrc`, keys, names with "credential" or "secret") are never listed or quoted; a secret inside an ordinary source file is not recognized. Set `projectContext`, `conversationContext` or `attachmentContext` to `false` to leave a part out.
 
-In my runs a rewrite used about 900 to 1,500 input and 20 to 60 output tokens, and the median took 0.4 seconds on a local Qwen4 35B. Larger projects and long conversations use more.
+In my runs a rewrite used about 800 to 3,300 input and 20 to 100 output tokens. On a local Qwen4 35B most took between half a second and 4 seconds, depending on how busy the server was. Larger projects and long conversations use more.
 
 ## Configuration
 
@@ -102,12 +122,12 @@ In my runs a rewrite used about 900 to 1,500 input and 20 to 60 output tokens, a
 | `provider`, `model` | the conversation's | use another model for rewrites, for example a small fast one; set both |
 | `projectContext` | `true` | let a rewrite see file names, matching lines and the start of the README |
 | `conversationContext` | `true` | let a rewrite see the last messages |
+| `attachmentContext` | `true` | let a rewrite look at attached images and files and at `@` mentioned files |
 | `timeoutSeconds` | `45` | give up after this long and keep the draft |
 
 ## Limits
 
-- **It can still get things wrong.** The checks cover exact details and file names, not meaning. On 12 sample drafts run five times with `qwen4-35b-a3b`, 59 of 60 results passed; the miss dropped the words "in Polish". Read the rewrite before you send it, and leave Auto-improve off when every word matters.
-- **Attachments are not looked at yet.** Images and files stay on the message and the agent gets them as usual, but the rewrite does not know what is in them. That is next, in 0.2.
+- **It can still get things wrong.** The checks cover exact details and file names, not meaning. On 17 sample drafts run five times with `qwen4-35b-a3b`, 84 of 85 results passed; the miss wrote "this plugin" where "DeepSeek Harness plugin" was meant. Read the rewrite before you send it, and leave Auto-improve off when every word matters.
 - **Remote folders:** in a [dsh-remote](https://github.com/natgurlain/dsh-remote) conversation the files are on the other machine, so a rewrite is expected to use only the conversation. Not tested yet.
 - Tested in `dsh web` 0.2.3-alpha.4 on macOS. The manifest also allows 0.2.2, which I have not run it on, and I have not tried the desktop app.
 

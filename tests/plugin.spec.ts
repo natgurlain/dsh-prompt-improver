@@ -55,6 +55,24 @@ describe('the improve route', () => {
     expect(fake.calls[0]).toMatchObject({ provider: 'p2', model: 'm2' })
     expect(fake.calls[0]?.messages[0].content[0].text).toContain('stored words')
   })
+  it('shows attached images to a model that accepts them', async () => {
+    const attachments = [{ kind: 'image', name: 'a.png', mediaType: 'image/png', data: 'AAAA' }, { kind: 'file', name: 'b.txt', bytes: 5, text: 'hello' }]
+    for (const [modalities, seen] of [[['text', 'image'], true], [['text'], false], [undefined, false]] as const) {
+      const fake = services('<message>Better.</message>', { attachments: { saveImage: async () => ({ attachmentId: 'i1' }) } })
+      const llm = fake.get('llm') as { prepareCall: (...args: unknown[]) => Promise<object> }
+      const prepare = llm.prepareCall
+      llm.prepareCall = async (...args) => ({ ...await prepare(...args), ...(modalities === undefined ? {} : { inputModalities: modalities }) })
+      const answer = await (await plugin.handleImprove(post({ sessionId: 's1', draft: 'fix this', attachments }), fake, config())).json()
+      expect(answer).toMatchObject({ kind: 'improved', looked: seen ? ['a.png', 'b.txt'] : ['b.txt'], unseen: seen ? 0 : 1 })
+      expect(fake.calls[0]?.messages[0].content.slice(1)).toEqual(seen ? [{ type: 'image', attachment: { attachmentId: 'i1' } }] : [])
+      expect(fake.calls[0]?.messages[0].content[0].text).toContain('hello')
+    }
+  })
+  it('can leave attachments out', async () => {
+    const fake = services('<keep/>')
+    await plugin.handleImprove(post({ sessionId: 's1', draft: 'fix this', attachments: [{ kind: 'file', name: 'b.txt', bytes: 5, text: 'hello' }] }), fake, config({ attachmentContext: false }))
+    expect(fake.calls[0]?.messages[0].content[0].text).not.toMatch(/hello|b\.txt/)
+  })
   it('skips a reply in auto mode without a model call', async () => {
     const fake = services('<message>Nope</message>')
     expect(await (await plugin.handleImprove(post({ sessionId: 's1', draft: 'go on', auto: true }), fake, config())).json()).toEqual({ ok: true, kind: 'skipped', reason: 'reply' })

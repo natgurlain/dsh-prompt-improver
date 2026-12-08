@@ -13,7 +13,7 @@ function load() {
     __DSH_TRANSPORT__: { fetch: async (_path: string, init: { body: string }) => { requests.push(JSON.parse(init.body)); return { status: 200, json: reply } } },
     localStorage: { getItem: () => null, setItem: () => undefined },
   }
-  runInNewContext(readFileSync(new URL('../src/client.js', import.meta.url), 'utf8'), { window, AbortController, console })
+  runInNewContext(readFileSync(new URL('../src/client.js', import.meta.url), 'utf8'), { window, AbortController, console, TextDecoder, Uint8Array, FileReader: class { result = ''; onload = () => undefined; readAsDataURL(blob: Blob) { void blob.arrayBuffer().then((bytes) => { this.result = `data:x;base64,${Buffer.from(bytes).toString('base64')}`; this.onload() }) } } })
   return exports.internals
 }
 function shell(text: string, references: Draft['references'] = []) {
@@ -22,7 +22,8 @@ function shell(text: string, references: Draft['references'] = []) {
     draftSnapshot: { text, references } as Draft,
     phase: 'plain',
     sent,
-    state: { getSnapshot: () => ({ phase: it.phase }) },
+    attachmentIds: [] as string[],
+    state: { getSnapshot: () => ({ phase: it.phase, attachmentIds: it.attachmentIds }) },
     setDraft: (draft: Draft) => { it.draftSnapshot = draft },
     focus: () => undefined,
   }
@@ -101,6 +102,24 @@ describe('the composer half', () => {
     composer.submit('queue'); composer.draftSnapshot = { text: 'worse still', references: [] }; await settle()
     expect(composer.sent).toEqual([])
     expect(composer.draftSnapshot.text).toBe('worse still')
+  })
+  it('sends along what is attached', async () => {
+    const { createController } = load()
+    const composer = shell('fix this')
+    composer.attachmentIds = ['1', '2', '3']
+    const files = [{ kind: 'image', file: new File(['png'], 'a.png', { type: 'image/png' }) }, { kind: 'file', file: new File(['zażółć'], 'b.txt') }, { kind: 'file', file: new File([new Uint8Array([1, 0, 2])], 'c.bin') }]
+    createController(composer, 's', (key: string) => key, () => files).improve(); await settle(); await settle()
+    expect(requests[0]?.attachments).toEqual([{ kind: 'image', name: 'a.png', mediaType: 'image/png', data: 'cG5n' }, { kind: 'file', name: 'b.txt', bytes: 10, text: 'zażółć' }, { kind: 'file', name: 'c.bin', bytes: 3 }])
+    expect(composer.draftSnapshot.text).toBe('Better.')
+  })
+  it('does not send when an attachment was added meanwhile', async () => {
+    const { createController, setAuto } = load()
+    setAuto(true)
+    const composer = shell('worse')
+    createController(composer, 's', (key: string) => key)
+    composer.submit('queue'); composer.attachmentIds = ['1']; await settle()
+    expect(composer.sent).toEqual([])
+    expect(composer.draftSnapshot.text).toBe('worse')
   })
   it('gives Send back when the plugin unloads', () => {
     const { createController } = load()

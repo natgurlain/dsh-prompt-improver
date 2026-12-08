@@ -68,13 +68,18 @@ export async function sessionFacts(services: Services, sessionId: string): Promi
 interface Chunk { type?: unknown; text?: unknown; usage?: Record<string, unknown>; reason?: { kind?: unknown; failure?: { message?: unknown } } }
 interface CallConfig { provider: string; model: string; maxTokens?: number; reasoningEffort?: string }
 export interface LlmLike {
-  prepareCall(config: CallConfig, signal: AbortSignal, configure: (controls: object, model: { reasoning?: { efforts?: ReadonlyArray<{ id: string }> } }) => object): Promise<{ config: CallConfig; stream(options: object): AsyncIterable<unknown> }>
+  prepareCall(config: CallConfig, signal: AbortSignal, configure: (controls: object, model: { reasoning?: { efforts?: ReadonlyArray<{ id: string }> } }) => object): Promise<{ config: CallConfig; inputModalities?: readonly string[]; stream(options: object): AsyncIterable<unknown> }>
 }
 
 const count = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 
+/** Whether the model says it accepts images. One that does not say is treated as text-only. */
+export async function seesImages(llm: LlmLike, route: Route, signal: AbortSignal): Promise<boolean> {
+  return (await llm.prepareCall({ ...route }, signal, (controls) => controls)).inputModalities?.includes('image') === true
+}
+
 /** A tool-less call at the model's lowest reasoning effort. */
-export function asker(llm: LlmLike, route: Route, signal: AbortSignal): Ask {
+export function asker(llm: LlmLike, route: Route, signal: AbortSignal, images: readonly object[] = []): Ask {
   return async (system, user) => {
     const call = await llm.prepareCall({ ...route, maxTokens: 4000 }, signal, (controls, model) => {
       const effort = model.reasoning?.efforts?.[0]?.id
@@ -83,7 +88,7 @@ export function asker(llm: LlmLike, route: Route, signal: AbortSignal): Ask {
     let text = ''
     let usage: Usage | undefined
     let finish: Chunk['reason']
-    for await (const raw of call.stream({ ...call.config, system, messages: [{ role: 'user', content: [{ type: 'text', text: user }] }], purpose: 'prompt-improver', signal })) {
+    for await (const raw of call.stream({ ...call.config, system, messages: [{ role: 'user', content: [{ type: 'text', text: user }, ...images.map((attachment) => ({ type: 'image', attachment }))] }], purpose: 'prompt-improver', signal })) {
       const chunk = raw as Chunk
       if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
       else if (chunk.type === 'usage' && chunk.usage !== undefined) usage = { input: count(chunk.usage.inputTokens) + count(chunk.usage.cacheReadTokens) + count(chunk.usage.cacheWriteTokens), output: count(chunk.usage.outputTokens) }
