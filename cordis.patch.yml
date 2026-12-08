@@ -1,0 +1,15 @@
+# Prompt improver for DeepSeek Harness.
+#
+# `dsh plugin add` registers this package's `dsh.bundle` manifest, so the
+# plugin mounts without an extra command-line option. It adds an Improve
+# button and an Auto switch to the composer.
+#
+# By default a rewrite uses the conversation's own model. To use a faster or
+# cheaper one, set both:
+#   provider: deepseek-official
+#   model: deepseek-flash
+
+- insert:
+    - id: prompt-improver
+      name: '@natgurlain/dsh-prompt-improver'
+      config: {}
