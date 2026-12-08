@@ -33,7 +33,7 @@ Type or dictate a rough message, press the button, and get the message you would
 
 ## Quick start
 
-In the DeepSeek Harness app, open **Plugins → Add plugin**, paste this address and install:
+In the DeepSeek Harness app, open **Plugins → Add plugin**, paste this address, install, and press **Enable now**:
 
 ```text
 https://github.com/natgurlain/dsh-prompt-improver/releases/download/v0.2.0/dsh-prompt-improver-plugin-v0.2.0.tgz
@@ -45,7 +45,7 @@ For `dsh web`:
 dsh plugin --profile web add "@natgurlain/dsh-prompt-improver@https://github.com/natgurlain/dsh-prompt-improver/releases/download/v0.2.0/dsh-prompt-improver-plugin-v0.2.0.tgz"
 ```
 
-Restart DSH. The spark button and the **Auto-improve** switch are in the composer, next to the model picker. There is nothing to set up: rewrites use the conversation's own model.
+After the command, restart DSH. The spark button and the **Auto-improve** switch are in the composer, next to the model picker. There is nothing to set up: rewrites use the conversation's own model.
 
 <details>
 <summary><b>Install from a checkout</b></summary>
