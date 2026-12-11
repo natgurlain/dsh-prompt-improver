@@ -1,7 +1,7 @@
 {
   "name": "@natgurlain/dsh-prompt-improver",
   "description": "An Improve button for the DeepSeek Harness composer: rewrites your draft using your project's real files and the conversation, on click or automatically when you send",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "Nat Gurlain",
   "license": "MIT",
   "homepage": "https://github.com/natgurlain/dsh-prompt-improver#readme",
@@ -25,7 +25,7 @@
   "packageManager": "pnpm@11.7.0",
   "engines": {
     "node": ">=24.9.0",
-    "dsh": "^0.2.2-rc.1 || >=0.2.3-alpha.4 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.1 <0.4.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
